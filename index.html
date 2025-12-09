@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CardioMatch: Taller de Electrocardiografía</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    
+    <style>
+        /* ACCESIBILIDAD: FUENTE AMIGABLE PARA DISLEXIA */
+        body {
+            font-family: 'Verdana', 'Arial', sans-serif; 
+            line-height: 1.6;
+            letter-spacing: 0.03em;
+            background-color: #f0f4f8;
+            color: #1a202c;
+            /* Evita el scroll en el body cuando el modal está abierto (se gestiona con JS si fuera necesario, 
+               pero por defecto dejamos comportamiento estándar) */
+        }
+
+        /* Estilos de las tarjetas */
+        .card {
+            transition: all 0.3s ease;
+            cursor: pointer;
+            border: 3px solid transparent;
+            min-height: 120px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+
+        .card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+
+        .card.selected {
+            border-color: #ed8936; 
+            background-color: #fffaf0;
+            box-shadow: 0 0 0 3px rgba(237, 137, 54, 0.3);
+        }
+
+        .card.matched {
+            border-color: #2b6cb0;
+            background-color: #ebf8ff;
+            cursor: default;
+            opacity: 0.7;
+        }
+
+        .card.error {
+            border-color: #e53e3e;
+            animation: shake 0.5s;
+        }
+
+        @keyframes shake {
+            0% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            50% { transform: translateX(5px); }
+            75% { transform: translateX(-5px); }
+            100% { transform: translateX(0); }
+        }
+
+        /* --- ESTILOS CORREGIDOS PARA ZOOM Y ARRASTRE --- */
+        #imageModal {
+            transition: opacity 0.3s ease;
+            backdrop-filter: blur(5px);
+        }
+        
+        #modalImageContainer {
+            overflow: hidden; /* Oculta lo que sale del contenedor al hacer zoom */
+            cursor: grab; /* Indica que se puede agarrar */
+            position: relative;
+        }
+
+        #modalImageContainer:active {
+            cursor: grabbing; /* Indica que se está agarrando */
+        }
+        
+        .zoom-img {
+            transition: transform 0.1s ease-out; /* Transición rápida para que el arrastre sea fluido */
+            max-width: none; /* Permite que la imagen crezca más allá del contenedor */
+            transform-origin: center center;
+            user-select: none; /* Evita seleccionar la imagen al arrastrar */
+            -webkit-user-drag: none; /* Evita el arrastre nativo del navegador */
+            pointer-events: none; /* Deja pasar los eventos al contenedor padre para el drag */
+        }
+
+        /* Placeholder de ECG */
+        .ecg-placeholder {
+            background-image: linear-gradient(0deg, transparent 24%, #e2e8f0 25%, #e2e8f0 26%, transparent 27%, transparent 74%, #e2e8f0 75%, #e2e8f0 76%, transparent 77%, transparent), linear-gradient(90deg, transparent 24%, #e2e8f0 25%, #e2e8f0 26%, transparent 27%, transparent 74%, #e2e8f0 75%, #e2e8f0 76%, transparent 77%, transparent);
+            background-size: 20px 20px;
+            background-color: #fff;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <header class="bg-slate-800 text-white p-4 shadow-lg sticky top-0 z-40">
+        <div class="container mx-auto flex justify-between items-center">
+            <div>
+                <h1 class="text-2xl font-bold">CardioMatch</h1>
+                <p class="text-sm text-slate-300 hidden sm:block">Une: Electrocardiograma + Descripción + Patología</p>
+            </div>
+            <div class="flex gap-4 items-center">
+                <div class="text-right mr-2 border-r border-slate-600 pr-4">
+                    <span class="block text-xs uppercase tracking-wider text-slate-400">Intentos</span>
+                    <span id="attempts" class="font-bold text-xl text-blue-400">0</span>
+                </div>
+                
+                <div class="text-right">
+                    <span class="block text-xs uppercase tracking-wider text-slate-400">Progreso</span>
+                    <span id="score" class="font-bold text-xl text-green-400">0/6</span>
+                </div>
+                <button onclick="resetGame()" class="bg-slate-600 hover:bg-slate-500 text-white px-4 py-2 rounded-lg transition" aria-label="Reiniciar ejercicio">
+                    <i class="fas fa-redo-alt mr-2"></i> Reiniciar
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow container mx-auto p-4 md:p-8">
+        <p class="mb-4 text-slate-700 md:hidden text-center italic">Toca una tarjeta de cada grupo para unirlas. Usa la lupa pequeña para ampliar la imagen.</p>
+        
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 h-full">
+            
+            <div class="flex flex-col gap-4">
+                <h2 class="text-lg font-bold text-slate-700 border-b-2 border-slate-300 pb-2 mb-2 flex items-center">
+                    <i class="fas fa-heartbeat mr-2 text-red-500"></i> 1. Electrocardiograma
+                </h2>
+                <div id="col-images" class="flex flex-col gap-4">
+                    </div>
+            </div>
+
+            <div class="flex flex-col gap-4">
+                <h2 class="text-lg font-bold text-slate-700 border-b-2 border-slate-300 pb-2 mb-2 flex items-center">
+                    <i class="fas fa-file-medical-alt mr-2 text-blue-500"></i> 2. Características
+                </h2>
+                <div id="col-desc" class="flex flex-col gap-4">
+                    </div>
+            </div>
+
+            <div class="flex flex-col gap-4">
+                <h2 class="text-lg font-bold text-slate-700 border-b-2 border-slate-300 pb-2 mb-2 flex items-center">
+                    <i class="fas fa-tag mr-2 text-yellow-600"></i> 3. Diagnóstico
+                </h2>
+                <div id="col-names" class="flex flex-col gap-4">
+                    </div>
+            </div>
+        </div>
+    </main>
+    
+    <footer class="bg-slate-800 text-slate-400 py-3 px-4 w-full mt-auto text-xs md:text-sm text-center border-t border-slate-700">
+        <div class="container mx-auto">
+            Aplicación creada por Elena Plaza Moreno - Urgencias y Emergencias® <span class="hidden sm:inline">|</span> 
+            <a href="https://www.urgenciasyemergen.com" target="_blank" rel="noopener noreferrer" class="text-slate-300 hover:text-white underline decoration-slate-500 hover:decoration-white transition-colors">www.urgenciasyemergen.com</a> 
+            <span class="hidden sm:inline">|</span> © 2025 Elena Plaza Moreno. Todos los derechos reservados.
+        </div>
+    </footer>
+
+    <div id="imageModal" class="fixed inset-0 bg-black bg-opacity-90 hidden z-50 flex items-center justify-center p-4">
+        <div class="relative w-full max-w-5xl h-[80vh] bg-white rounded-lg overflow-hidden flex flex-col">
+            <div class="bg-slate-100 p-3 flex justify-between items-center border-b z-10 relative">
+                <span class="font-bold text-slate-700"><i class="fas fa-search-plus"></i> Vista Detallada</span>
+                <div class="flex gap-2">
+                    <button onclick="adjustZoom(0.2)" class="bg-white border px-3 py-1 rounded hover:bg-gray-100" title="Acercar"><i class="fas fa-plus"></i></button>
+                    <button onclick="adjustZoom(-0.2)" class="bg-white border px-3 py-1 rounded hover:bg-gray-100" title="Alejar"><i class="fas fa-minus"></i></button>
+                    <button onclick="closeModal()" class="bg-red-500 text-white px-3 py-1 rounded hover:bg-red-600 font-bold" title="Cerrar">Cerrar ✖</button>
+                </div>
+            </div>
+            
+            <div class="flex-grow bg-gray-50 ecg-placeholder relative flex items-center justify-center" id="modalImageContainer">
+                <img id="modalImg" src="" alt="ECG Full Size" class="zoom-img shadow-lg">
+            </div>
+            
+            <div class="p-2 bg-slate-200 text-xs text-center text-slate-600 z-10 relative">
+                Usa los botones o la <strong>rueda del ratón</strong> para hacer zoom. <strong>Arrastra</strong> la imagen para moverte.
+            </div>
+        </div>
+    </div>
+
+    <div id="winMessage" class="fixed inset-0 bg-slate-900 bg-opacity-95 hidden z-50 flex items-center justify-center">
+        <div class="text-center text-white p-8">
+            <i class="fas fa-trophy text-6xl text-yellow-400 mb-4 animate-bounce"></i>
+            <h2 class="text-4xl font-bold mb-4">¡Excelente trabajo!</h2>
+            <p class="text-xl mb-6">Has identificado correctamente todas las patologías.</p>
+            <p class="text-lg text-slate-300 mb-6">Intentos totales: <span id="finalAttempts" class="font-bold text-white">0</span></p>
+            <button onclick="resetGame()" class="bg-green-500 hover:bg-green-600 text-white text-xl px-8 py-3 rounded-full font-bold shadow-lg transition transform hover:scale-105">
+                Volver a Jugar
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // --- BASE DE DATOS DE PATOLOGÍAS ---
+        const pathologies = [
+            {
+                id: 'hiperpotasemia',
+                image: "https://i.postimg.cc/C1XTSgcW/1.png", 
+                desc: "Aplanamiento de onda P, prolongación del PR, ensanchamiento del QRS, onda T picudas.",
+                name: "Hiperpotasemia (moderada)"
+            },
+            {
+                id: 'wpw',
+                image: "https://i.postimg.cc/bwN6C5TQ/2.png", 
+                desc: "Onda delta, QRS ancho, desviaciones del eje a la derecha o izquierda, intervalo PR corto.",
+                name: "Síndrome de Wolf Parkinson White"
+            },
+            {
+                id: 'davd',
+                image: "https://i.postimg.cc/2jQ2zY91/3.png", 
+                desc: "Inversión de onda T en V1-3 sin BRD. Onda épsilon en el 50% de los pacientes.",
+                name: "Miocardiopatía/displasia arritmogénica VD"
+            },
+            {
+                id: 'taponamiento',
+                image: "https://i.postimg.cc/FFVgMZ1Z/4.png", 
+                desc: "Taquicardia, alternancia eléctrica, QRS con voltajes disminuidos, QT y T aplanadas.",
+                name: "Taponamiento cardiaco"
+            },
+            {
+                id: 'mcginn',
+                image: "https://i.postimg.cc/qq1Kz1C9/5.png", 
+                desc: "Patrón S1Q3T3 (S en I, Q en III, T negativa en III). Indicativo de HTP y dilatación de VD.",
+                name: "McGinn-White" 
+            },
+            {
+                id: 'brugada',
+                image: "https://i.postimg.cc/MpCQMMvT/6.png", 
+                desc: "Morfología en V1-V2 de elevación del ST ≥ 2 mm, con descenso lento y cóncavo, onda T negativa simétrica.",
+                name: "Síndrome de Brugada (tipo I)"
+            }
+        ];
+
+        // Estado del juego
+        let selections = { image: null, desc: null, name: null };
+        let matchesFound = 0;
+        let attempts = 0;
+
+        // Inicialización
+        function initGame() {
+            matchesFound = 0;
+            attempts = 0;
+            document.getElementById('score').innerText = `0/${pathologies.length}`;
+            document.getElementById('attempts').innerText = '0';
+            document.getElementById('winMessage').classList.add('hidden');
+            
+            const cols = ['col-images', 'col-desc', 'col-names'];
+            cols.forEach(id => document.getElementById(id).innerHTML = '');
+
+            const shuffledImages = [...pathologies].sort(() => Math.random() - 0.5);
+            const shuffledDesc = [...pathologies].sort(() => Math.random() - 0.5);
+            const shuffledNames = [...pathologies].sort(() => Math.random() - 0.5);
+
+            shuffledImages.forEach(item => {
+                const el = createCard('image', item.id);
+                el.innerHTML = `
+                    <div class="w-full h-24 bg-white flex items-center justify-center ecg-placeholder overflow-hidden relative group">
+                        <img src="${item.image}" alt="Electrocardiograma" class="h-full w-full object-contain">
+                        <button onclick="openModal(event, '${item.image}')" class="absolute bottom-1 right-1 bg-slate-700 text-white w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-900 hover:scale-110 transition-all shadow-md z-10" aria-label="Ampliar imagen" title="Ampliar">
+                            <i class="fas fa-search-plus text-xs"></i>
+                        </button>
+                    </div>
+                    <div class="absolute top-2 left-2 matched-icon hidden text-blue-600 bg-white rounded-full p-1 shadow z-20">
+                        <i class="fas fa-check-circle text-xl"></i>
+                    </div>
+                `;
+                document.getElementById('col-images').appendChild(el);
+            });
+
+            shuffledDesc.forEach(item => {
+                const el = createCard('desc', item.id);
+                el.innerHTML = `
+                    <p class="text-sm p-4">${item.desc}</p>
+                    <div class="absolute top-2 right-2 matched-icon hidden text-blue-600">
+                        <i class="fas fa-check-circle text-xl"></i>
+                    </div>
+                `;
+                document.getElementById('col-desc').appendChild(el);
+            });
+
+            shuffledNames.forEach(item => {
+                const el = createCard('name', item.id);
+                el.innerHTML = `
+                    <h3 class="font-bold text-center p-4 text-slate-800">${item.name}</h3>
+                    <div class="absolute top-2 right-2 matched-icon hidden text-blue-600">
+                        <i class="fas fa-check-circle text-xl"></i>
+                    </div>
+                `;
+                document.getElementById('col-names').appendChild(el);
+            });
+        }
+
+        function createCard(type, id) {
+            const div = document.createElement('div');
+            div.className = 'card bg-white rounded-lg shadow border-l-4 border-l-slate-300 hover:border-l-orange-400';
+            div.dataset.id = id;
+            div.dataset.type = type;
+            div.setAttribute('role', 'button');
+            div.setAttribute('aria-pressed', 'false');
+            div.onclick = (e) => handleSelection(div, type, id);
+            return div;
+        }
+
+        function handleSelection(element, type, id) {
+            if (element.classList.contains('matched')) return;
+            if (event.target.closest('button')) return;
+
+            document.querySelectorAll(`.card[data-type="${type}"]`).forEach(el => {
+                el.classList.remove('selected', 'border-orange-500');
+                el.setAttribute('aria-pressed', 'false');
+            });
+
+            element.classList.add('selected');
+            element.setAttribute('aria-pressed', 'true');
+            selections[type] = { id: id, element: element };
+
+            checkMatch();
+        }
+
+        function checkMatch() {
+            if (selections.image && selections.desc && selections.name) {
+                attempts++;
+                document.getElementById('attempts').innerText = attempts;
+
+                const id1 = selections.image.id;
+                const id2 = selections.desc.id;
+                const id3 = selections.name.id;
+
+                if (id1 === id2 && id2 === id3) {
+                    setTimeout(() => {
+                        markAsMatched(selections.image.element);
+                        markAsMatched(selections.desc.element);
+                        markAsMatched(selections.name.element);
+                        resetSelections();
+                        matchesFound++;
+                        document.getElementById('score').innerText = `${matchesFound}/${pathologies.length}`;
+                        if(matchesFound === pathologies.length) showWin();
+                    }, 200);
+                } else {
+                    setTimeout(() => {
+                        markAsError(selections.image.element);
+                        markAsError(selections.desc.element);
+                        markAsError(selections.name.element);
+                        resetSelections();
+                    }, 500);
+                }
+            }
+        }
+
+        function markAsMatched(el) {
+            el.classList.remove('selected');
+            el.classList.add('matched', 'border-l-blue-600');
+            el.querySelector('.matched-icon')?.classList.remove('hidden');
+        }
+
+        function markAsError(el) {
+            el.classList.add('error');
+            setTimeout(() => {
+                el.classList.remove('selected', 'error');
+                el.setAttribute('aria-pressed', 'false');
+            }, 500);
+        }
+
+        function resetSelections() {
+            selections = { image: null, desc: null, name: null };
+        }
+
+        function showWin() {
+            document.getElementById('finalAttempts').innerText = attempts;
+            document.getElementById('winMessage').classList.remove('hidden');
+        }
+
+        function resetGame() {
+            resetSelections();
+            initGame();
+        }
+
+        // --- LÓGICA DEL MODAL DE ZOOM (CORREGIDA) ---
+        let currentZoom = 1;
+        let isDragging = false;
+        let startX, startY, translateX = 0, translateY = 0;
+
+        const modalImg = document.getElementById('modalImg');
+        const container = document.getElementById('modalImageContainer');
+
+        function openModal(e, imgSrc) {
+            e.stopPropagation(); 
+            const modal = document.getElementById('imageModal');
+            
+            // Reiniciar valores al abrir
+            modalImg.src = imgSrc;
+            currentZoom = 1;
+            translateX = 0;
+            translateY = 0;
+            updateTransform();
+            
+            modal.classList.remove('hidden');
+        }
+
+        function closeModal() {
+            document.getElementById('imageModal').classList.add('hidden');
+        }
+
+        function adjustZoom(delta) {
+            currentZoom += delta;
+            // Límites del zoom
+            if (currentZoom < 0.5) currentZoom = 0.5;
+            if (currentZoom > 5) currentZoom = 5; 
+            updateTransform();
+        }
+
+        function updateTransform() {
+            // Aplicamos tanto la traslación (arrastre) como la escala (zoom)
+            modalImg.style.transform = `translate(${translateX}px, ${translateY}px) scale(${currentZoom})`;
+        }
+
+        // Eventos para arrastrar (Pan)
+        container.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            // Calculamos el punto de inicio restando la traslación actual
+            // para que no "salte" al volver a hacer clic
+            startX = e.clientX - translateX;
+            startY = e.clientY - translateY;
+            container.style.cursor = 'grabbing';
+        });
+
+        window.addEventListener('mouseup', () => {
+            if(isDragging) {
+                isDragging = false;
+                container.style.cursor = 'grab';
+            }
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+            e.preventDefault(); // Evita selecciones indeseadas
+            translateX = e.clientX - startX;
+            translateY = e.clientY - startY;
+            updateTransform();
+        });
+
+        // Evento para Zoom con Rueda del Ratón
+        container.addEventListener('wheel', (e) => {
+            e.preventDefault(); // Evita el scroll de la página
+            const delta = e.deltaY > 0 ? -0.2 : 0.2;
+            adjustZoom(delta);
+        }, { passive: false });
+
+        // Cerrar modal con tecla ESC
+        document.addEventListener('keydown', (e) => {
+            if (e.key === "Escape") closeModal();
+        });
+
+        // Iniciar juego
+        initGame();
+
+    </script>
+</body>
+</html>
